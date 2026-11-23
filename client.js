@@ -184,12 +184,20 @@ window.__ModuleLoader__.load({
 
     // 读取侧边栏当前 docked 分栏的 pane id(按 DOM 列顺序)
     function sidebarPaneIds() {
-      const panel = document.querySelector('[data-sidebar-right-open], [data-sidebar-right-panel]');
-      if (!panel) return [];
       const ids = [];
-      for (const el of panel.querySelectorAll('[data-dockkit-pane]')) {
-        const id = el.dataset && el.dataset.dockkitPane;
-        if (id && ids.indexOf(id) === -1) ids.push(id);
+      const scopes = [];
+      const panel = document.querySelector('[data-sidebar-right-open], [data-sidebar-right-panel]');
+      if (panel) {
+        scopes.push(panel);
+      } else {
+        // 兜底:面板根找不到时,直接收集所有 docked 分栏
+        for (const el of document.querySelectorAll('[data-dockkit-host="dock"]')) scopes.push(el);
+      }
+      for (const scope of scopes) {
+        for (const el of scope.querySelectorAll('[data-dockkit-pane]')) {
+          const id = el.dataset && el.dataset.dockkitPane;
+          if (id && ids.indexOf(id) === -1) ids.push(id);
+        }
       }
       return ids;
     }
@@ -200,6 +208,11 @@ window.__ModuleLoader__.load({
       const original = svc.openResourceIn;
       if (typeof original !== 'function') return () => {};
       svc.__agentPanelFileRedirect = true;
+      try {
+        console.info('[dsh-agent-panel] file-pane redirect installed, panes:', sidebarPaneIds());
+      } catch (err) {
+        /* 诊断日志,忽略 */
+      }
       svc.openResourceIn = function (sessionId, address, options) {
         options = options || {};
         if (
