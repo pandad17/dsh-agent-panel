@@ -5,7 +5,7 @@
  * them to the browser over /ui-tweaks (GET 读取 / POST 保存).
  */
 
-export const inject = ['storageDomain', 'webServer'];
+export const inject = ['storageDomain', 'webServer', 'connection'];
 
 const passthrough = { parse: (v) => v };
 
@@ -121,6 +121,17 @@ export async function apply(ctx) {
 
   const settings = domain.table('settings');
 
+  // Host/Origin 围栏 + 浏览器登录态校验:拒绝未授权/跨站请求
+  const rejected = (req, res) => {
+    const connection = ctx.connection;
+    if (!connection || typeof connection.requestRejection !== 'function') return false;
+    const rejection = connection.requestRejection(req);
+    if (rejection === undefined) return false;
+    res.statusCode = rejection;
+    res.end();
+    return true;
+  };
+
   async function loadState() {
     const row = settings.get('state');
     return sanitize(row && typeof row === 'object' ? row : {});
@@ -138,6 +149,7 @@ export async function apply(ctx) {
       path: '/ui-tweaks',
       async handler(req, res) {
         try {
+          if (rejected(req, res)) return;
           if (req.method === 'GET') {
             sendJson(res, 200, await loadState());
             return;
