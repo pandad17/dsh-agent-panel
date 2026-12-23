@@ -112,7 +112,16 @@ function sanitize(state) {
     }
     if (collapsedGroups.length > 500) collapsedGroups.length = 500;
   }
-  return { order, names, pending, groups, costs, price, collapsedGroups };
+  const duties = {};
+  if (state && typeof state.duties === 'object' && state.duties !== null) {
+    for (const [k, v] of Object.entries(state.duties)) {
+      if (typeof v === 'string') {
+        const t = v.trim().slice(0, 2000);
+        if (t) duties[String(k)] = t;
+      }
+    }
+  }
+  return { order, names, pending, groups, costs, price, collapsedGroups, duties };
 }
 
 export async function apply(ctx) {
@@ -165,6 +174,7 @@ export async function apply(ctx) {
               costs: body && body.costs !== undefined ? body.costs : cur.costs,
               price: body && body.price !== undefined ? body.price : cur.price,
               collapsedGroups: body && body.collapsedGroups !== undefined ? body.collapsedGroups : cur.collapsedGroups,
+              duties: body && body.duties !== undefined ? body.duties : cur.duties,
             });
             await settings.put('state', next);
             sendJson(res, 200, next);

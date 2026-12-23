@@ -3,7 +3,8 @@
  * 1) 右侧边栏新增常驻「智能体」标签页:大字树形展示全部子智能体
  *    - 点击行:在当前面板直接打开该子智能体对话(主对话窗口保持不变,
  *      智能体面板作为标签页保留,可随时切回)
- *    - 行尾按钮:在主对话窗口打开该子智能体
+ *    - 行尾按钮「📄」:打开该子智能体的职责文件(可设置 md 链接;右键修改链接,
+ *      支持 http(s) URL、工作区相对/绝对路径、dsh-resource 地址;未设置时点击即设置)
  *    - 拖拽行可改变顺序:拖到分组行中间=放入分组,拖到边缘=排在分组前/后
  *    - 「+ 分组」创建两级自定义分组;分组可改名(✎)、删除(✕,子项回到根层)
  *    - ✎ 改显示名(不改动真实会话数据);改名后名字追加「-重启有效」标记,
@@ -76,7 +77,7 @@ window.__ModuleLoader__.load({
     }
 
     // 模块级偏好存储:面板与标签页标题芯片共享,改名即时同步到 chip
-    let prefsStore = { order: {}, names: {}, pending: {}, groups: {}, costs: {}, price: null, collapsedGroups: [] };
+    let prefsStore = { order: {}, names: {}, pending: {}, groups: {}, costs: {}, price: null, collapsedGroups: [], duties: {} };
     const prefsListeners = new Set();
     let prefsLoaded = false;
 
@@ -155,6 +156,7 @@ window.__ModuleLoader__.load({
             costs: (data && data.costs) || {},
             price: typeof data.price === 'number' ? data.price : null,
             collapsedGroups: Array.isArray(data.collapsedGroups) ? data.collapsedGroups : [],
+            duties: (data && data.duties) || {},
           });
           // 立即回写一次:让分组定义(桥接形式)进入服务器,重启前保住结构
           fetch('/ui-tweaks', {
@@ -175,6 +177,62 @@ window.__ModuleLoader__.load({
       } catch (e) {
         return m[1];
       }
+    }
+
+    // ---- 职责文件:构造 dsh-resource 文件地址并打开链接 ----
+    function encodeAddrSegment(segment) {
+      return encodeURIComponent(segment).replace(/%3A/gi, ':');
+    }
+    function encodeAddrPath(path) {
+      return path.split('/').map(encodeAddrSegment).join('/');
+    }
+    function sessionFileAddress(sessionId, path) {
+      const normalized = path.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+      return 'dsh-resource://file/session/' + encodeAddrSegment(sessionId) + '/' + encodeAddrPath(normalized);
+    }
+    function absoluteFileAddress(path) {
+      const normalized = path.replace(/\\/g, '/');
+      const unc = normalized.startsWith('//');
+      const absolute = normalized.replace(/^\/+/, '');
+      return 'dsh-resource://file/absolute/' + (unc ? '/' : '') + encodeAddrPath(absolute);
+    }
+    function openDutyLink(scope, sessionId, rawLink) {
+      let link = String(rawLink || '').trim();
+      if (!link) return false;
+      if (/^https?:\/\//i.test(link)) {
+        const browserTab =
+          scope.sidebarRightTabs && typeof scope.sidebarRightTabs.get === 'function'
+            ? scope.sidebarRightTabs.get('browser')
+            : undefined;
+        if (browserTab !== undefined) {
+          scope.sidebarRight.openTab('browser', { params: { url: link } });
+        } else {
+          window.open(link, '_blank', 'noopener,noreferrer');
+        }
+        return true;
+      }
+      if (link.indexOf('dsh-resource://') === 0) {
+        scope.sidebarRight.openResource(link);
+        return true;
+      }
+      if (/^file:\/\//i.test(link)) {
+        try {
+          const url = new URL(link);
+          let p = decodeURIComponent(url.pathname);
+          if (/^\/[A-Za-z]:/.test(p)) p = p.slice(1);
+          link = p;
+        } catch (err) {
+          return false;
+        }
+      }
+      const isAbsolute = /^[A-Za-z]:[\\/]/.test(link) || link.startsWith('/') || link.startsWith('\\\\');
+      if (isAbsolute) {
+        scope.sidebarRight.openResource(absoluteFileAddress(link));
+      } else {
+        if (!sessionId) return false;
+        scope.sidebarRight.openResource(sessionFileAddress(sessionId, link));
+      }
+      return true;
     }
 
     // ---- 文件跳转:第 1 个侧边栏分栏点击文件 → 直接在第 2 个分栏打开 ----
@@ -317,6 +375,7 @@ window.__ModuleLoader__.load({
       const useTabInfo = props.useTabInfo;
       const openChild = props.openChild;
       const openChildAside = props.openChildAside;
+      const openDutyFile = props.openDutyFile;
       const refreshCatalog = props.refreshCatalog;
 
       useTabInfo();
@@ -327,6 +386,8 @@ window.__ModuleLoader__.load({
       const [saveStatus, setSaveStatus] = useState('');
       const [editingId, setEditingId] = useState(null);
       const [editValue, setEditValue] = useState('');
+      const [editingDutyId, setEditingDutyId] = useState(null);
+      const [dutyEditValue, setDutyEditValue] = useState('');
       const [editingGroupId, setEditingGroupId] = useState(null);
       const [groupEditValue, setGroupEditValue] = useState('');
       const [creatingGroup, setCreatingGroup] = useState(false);
@@ -628,6 +689,16 @@ window.__ModuleLoader__.load({
         setEditingId(null);
       }
 
+      // ---- 职责文件链接 --------------------------------------------------
+      function saveDutyLink(entry) {
+        const t = dutyEditValue.trim();
+        const duties = Object.assign({}, prefs.duties || {});
+        if (t) duties[entry.id] = t;
+        else delete duties[entry.id];
+        persist({ duties });
+        setEditingDutyId(null);
+      }
+
       function displayName(entry) {
         const alias = prefs.names[entry.id];
         const base =
@@ -727,6 +798,8 @@ window.__ModuleLoader__.load({
             ? entry.name
             : MODE_LABEL[entry.mode] || '';
         const editing = editingId === entry.id;
+        const editingDuty = editingDutyId === entry.id;
+        const dutyLink = (prefs.duties && prefs.duties[entry.id]) || '';
         const target = { kind: 'agent', id: entry.id, groupId: groupId || null };
         const yuan = shownCostOf(summary);
 
@@ -739,9 +812,9 @@ window.__ModuleLoader__.load({
               className: 'uit-row' + (external ? ' uit-row-external' : '') + hintClass(target),
               style: { paddingLeft: 8 + level * 18 },
               title: external ? undefined : '点击在当前面板打开;拖拽可排序或放入分组',
-              draggable: !editing,
+              draggable: !editing && !editingDuty,
               onDragStart: (e) => {
-                if (!editing) rowDragStart(e, { type: 'agent', id: entry.id });
+                if (!editing && !editingDuty) rowDragStart(e, { type: 'agent', id: entry.id });
               },
               onDragOver: (e) => {
                 if (dragSource) rowDragOver(e, target, 'agent');
@@ -749,7 +822,7 @@ window.__ModuleLoader__.load({
               onDrop: (e) => rowDrop(e, target),
               onDragEnd: rowDragEnd,
               onClick: () => {
-                if (!external && !editing) openChildAside(entry);
+                if (!external && !editing && !editingDuty) openChildAside(entry);
               },
             },
             hasChildren
@@ -776,7 +849,35 @@ window.__ModuleLoader__.load({
                     : 'var(--dsw-alias-state-idle-primary)',
               },
             }),
-            editing
+            editingDuty
+              ? h(
+                  'form',
+                  {
+                    className: 'uit-editform',
+                    draggable: false,
+                    onClick: (e) => e.stopPropagation(),
+                    onSubmit: (e) => {
+                      e.preventDefault();
+                      saveDutyLink(entry);
+                    },
+                  },
+                  h('input', {
+                    className: 'uit-editinput',
+                    type: 'text',
+                    value: dutyEditValue,
+                    placeholder: '职责文件 md 链接(URL/相对路径/绝对路径,留空清除)',
+                    autoFocus: true,
+                    draggable: false,
+                    onChange: (e) => setDutyEditValue(e.target.value),
+                    onKeyDown: (e) => {
+                      if (e.key === 'Escape') setEditingDutyId(null);
+                      e.stopPropagation();
+                    },
+                  }),
+                  h('button', { type: 'submit', className: 'uit-editok' }, '保存'),
+                  h('button', { type: 'button', className: 'uit-editcancel', onClick: () => setEditingDutyId(null) }, '取消'),
+                )
+              : editing
               ? h(
                   'form',
                   {
@@ -830,16 +931,25 @@ window.__ModuleLoader__.load({
                 setEditValue(prefs.names[entry.id] || '');
               },
             }, '\u270E'),
-            external
-              ? null
-              : h('button', {
-                  className: 'uit-btn',
-                  title: '在主对话窗口打开',
-                  onClick: (e) => {
-                    e.stopPropagation();
-                    openChild(entry);
-                  },
-                }, '\u2913'),
+            h('button', {
+              className: 'uit-btn',
+              title: dutyLink ? '打开职责文件(右键修改链接)' : '设置职责文件链接(md 链接或路径)',
+              onClick: (e) => {
+                e.stopPropagation();
+                if (editingDuty) return;
+                if (dutyLink) openDutyFile(entry, dutyLink);
+                else {
+                  setEditingDutyId(entry.id);
+                  setDutyEditValue('');
+                }
+              },
+              onContextMenu: (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setEditingDutyId(entry.id);
+                setDutyEditValue(dutyLink);
+              },
+            }, '\uD83D\uDCC4'),
           ),
           isExpanded
             ? h(
@@ -1208,6 +1318,9 @@ window.__ModuleLoader__.load({
                 },
                 refreshCatalog: (id) => {
                   void scope.sessions.refreshProjections(id);
+                },
+                openDutyFile: (entry, link) => {
+                  openDutyLink(scope, props.sessionId, link);
                 },
               })),
             ),
