@@ -5,7 +5,7 @@
  * them to the browser over /ui-tweaks (GET 读取 / POST 保存).
  */
 
-export const inject = ['storageDomain', 'webServer', 'connection'];
+export const inject = ['storageDomain', 'webServer'];
 
 const passthrough = { parse: (v) => v };
 
@@ -130,17 +130,6 @@ export async function apply(ctx) {
 
   const settings = domain.table('settings');
 
-  // Host/Origin 围栏 + 浏览器登录态校验:拒绝未授权/跨站请求
-  const rejected = (req, res) => {
-    const connection = ctx.connection;
-    if (!connection || typeof connection.requestRejection !== 'function') return false;
-    const rejection = connection.requestRejection(req);
-    if (rejection === undefined) return false;
-    res.statusCode = rejection;
-    res.end();
-    return true;
-  };
-
   async function loadState() {
     const row = settings.get('state');
     return sanitize(row && typeof row === 'object' ? row : {});
@@ -156,9 +145,14 @@ export async function apply(ctx) {
     ctx.webServer.register({
       kind: 'exact',
       path: '/ui-tweaks',
-      async handler(req, res) {
+      auth: 'required',
+      async handler(req, res, peer) {
         try {
-          if (rejected(req, res)) return;
+          // WebServer 已按 required 完成凭据认证;仅允许 owner Peer 访问
+          if (!peer || !peer.principal || peer.principal.kind !== 'owner') {
+            sendJson(res, 403, { ok: false, error: 'Forbidden' });
+            return;
+          }
           if (req.method === 'GET') {
             sendJson(res, 200, await loadState());
             return;

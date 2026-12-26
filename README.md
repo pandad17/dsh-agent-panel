@@ -40,9 +40,9 @@ dsh plugin --profile web add dsh-agent-panel
 ## 说明
 
 - 排序/分组/改名/单价只保存在你自己的 profile 存储域,不上传任何数据
-- 面板样式依赖 DSH 0.2.2-rc.3 线(声明于 `engines.dsh`)编译产物的哈希类名;DSH 升级后若下拉树样式失效,按 client.js 顶部注释的方法刷新
+- 面板样式依赖 DSH 0.4.0-rc.1 编译产物的哈希类名(`engines.dsh: ^0.4.0-rc.1`);DSH 升级后若下拉树样式失效,按 client.js 顶部注释的方法刷新
 - 费用为参考估算值,非账单金额;单价请按你的实际平均成本设置(可在面板内直接改)
-- 兼容性:要求 `@deepseek-ai/dsh-web-app` / `dsh-client-ui-sidebar-right` 等 0.2.2-rc.3 线组件
+- 兼容性:要求 DSH **0.4.0-rc.1** 及以上(0.4.x 系列);旧版 DSH 请使用 1.0.2 或更早版本
 
 ## 许可
 

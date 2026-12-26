@@ -15,7 +15,7 @@
  * 3) 文件跳转:右侧栏第 1 个分栏里点击文件,直接在第 2 个分栏打开(最多 2 个分栏)
  * 4) 注入 CSS:加大 header 子智能体下拉树的点击区与字号;修复右侧栏小字与模糊
  *
- * 注意:GLOBAL_CSS 中的 rezYhW_* / p2k40q_* 是当前 DSH 版本(0.2.2-rc.3)编译产物的
+ * 注意:GLOBAL_CSS 中的 dcrjZG_* / p2k40q_* 是当前 DSH 版本(0.4.0-rc.1)编译产物的
  * CSS Modules 哈希类名。DSH 升级后若失效,重新生成方法:
  *   从 app.asar 解出 @deepseek-ai/dsh-client-ui-subagent/lib/client.js 与
  *   @deepseek-ai/dsh-client-ui-sidebar-right/lib/client.js,
@@ -303,13 +303,13 @@ window.__ModuleLoader__.load({
       // 子智能体下拉面板加宽(稳定变量覆盖,不依赖哈希)
       '[data-subagent-panel]{--dsh-subagent-menu-width:min(420px,calc(100vw - 32px))}',
       // 下拉树:更大行高、字号与点击区
-      '[data-subagent-panel] .rezYhW_row{min-height:44px;padding:6px 8px 6px 11px;gap:8px}',
-      '[data-subagent-panel] .rezYhW_clickarea{gap:8px}',
-      '[data-subagent-panel] .rezYhW_label{font-size:14px;line-height:20px}',
-      '[data-subagent-panel] .rezYhW_secondaryLabel{color:var(--dsw-alias-label-secondary)}',
-      '[data-subagent-panel] .rezYhW_metrics{font-size:11px}',
-      '[data-subagent-panel] .rezYhW_disclosure::after{width:34px}',
-      '[data-subagent-panel] .rezYhW_sidebarButton{width:32px;height:32px}',
+      '[data-subagent-panel] .dcrjZG_row{min-height:44px;padding:6px 8px 6px 11px;gap:8px}',
+      '[data-subagent-panel] .dcrjZG_clickarea{gap:8px}',
+      '[data-subagent-panel] .dcrjZG_label{font-size:14px;line-height:20px}',
+      '[data-subagent-panel] .dcrjZG_secondaryLabel{color:var(--dsw-alias-label-secondary)}',
+      '[data-subagent-panel] .dcrjZG_metrics{font-size:11px}',
+      '[data-subagent-panel] .dcrjZG_disclosure::after{width:34px}',
+      '[data-subagent-panel] .dcrjZG_sidebarButton{width:32px;height:32px}',
       // 右侧栏:指南页灰色描述 11px→12px 并提高对比度
       '[data-sidebar-right-open] .p2k40q_entryDescription{font-size:12px;color:var(--dsw-alias-label-secondary)}',
       // 右侧栏内的子智能体对话:字体平滑渲染,消除模糊
@@ -1219,7 +1219,7 @@ window.__ModuleLoader__.load({
           const summary = summaries[childId];
           label =
             (summary && summary.projectionValues && summary.projectionValues.subagent && summary.projectionValues.subagent.label) ||
-            (summary && summary.title) ||
+            (summary && (summary.displayTitle || summary.title)) ||
             childId;
         }
       }
