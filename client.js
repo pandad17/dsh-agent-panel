@@ -11,6 +11,7 @@
  *      重启应用后标记消失、只显示纯名字,以此验证持久化生效
  *    - 改名会同步到右侧栏子智能体对话标签页的标题 chip(实时)
  *    - 改名/排序/分组通过 /ui-tweaks 持久化到 storageDomain,重启不丢
+ *    - 右键子智能体行:「调整模型」(可选推理强度)、「调整权限」(完全权限与自动审查需勾选风险确认)
  * 2) 费用参考:每行/分组合计/面板合计/主会话顶部栏,单价可自定义(默认 4 元/百万)
  * 3) 文件跳转:右侧栏第 1 个分栏里点击文件,直接在第 2 个分栏打开(最多 2 个分栏)
  * 4) 注入 CSS:加大 header 子智能体下拉树的点击区与字号;修复右侧栏小字与模糊
@@ -27,7 +28,8 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
-    const { useState, useEffect } = React;
+    const { useState, useEffect, useRef } = React;
+    const { createPortal } = require('react-dom');
 
     const TAB_KIND = 'agenttree';
     const TAB_ID = 'dsh-agent-panel';
@@ -38,6 +40,67 @@ window.__ModuleLoader__.load({
       unknown: '未知',
       external: '外部',
     };
+
+    // 权限预设的稳定机器值与界面名称(来自官方 permission-presets)。
+    const PERMISSION_NAMES = {
+      'read-only': '仅可查看',
+      'workspace-write': '工作区内修改',
+      'danger-full-access': '完全权限',
+      auto: '自动审查',
+      custom: '自定义',
+    };
+    const AUTO_REVIEW_DESCRIPTION =
+      '无沙箱运行；每次原生工具调用和 PTC 内层调用前由同一模型进行实验性审查。';
+
+    // 官方对这两个模式要求显式风险确认;子智能体调整权限时沿用完全相同的门槛。
+    const RISK_PRESETS = {
+      'danger-full-access': {
+        title: '确认启用完全权限？',
+        description:
+          '启用完全权限后，智能体将减少确认步骤，并且可以直接执行更多操作，包括敏感操作、文件修改或外部命令。仅建议在你信任当前任务时使用。',
+        acknowledge: '我已了解风险，并愿意继续',
+        enable: '启用完全权限',
+      },
+      auto: {
+        title: '确认启用自动审查（实验）？',
+        description:
+          '自动审查不使用沙箱。每次原生工具调用和 PTC 内层调用前，都会由与当前 agent 相同的模型进行审查；审查拒绝的调用由你批准或拒绝。此功能仍属实验性，可能误放行或误拒绝，并会消耗额外 token。',
+        acknowledge: '我已了解这些风险，并愿意继续',
+        enable: '启用自动审查',
+      },
+    };
+
+    function permissionNameOf(option) {
+      if (!option) return '';
+      return PERMISSION_NAMES[option.value] || option.name || option.value || '';
+    }
+
+    function permissionDescriptionOf(option) {
+      if (!option) return '';
+      return option.value === 'auto' ? AUTO_REVIEW_DESCRIPTION : option.description || '';
+    }
+
+    function currentPermissionName(value) {
+      return PERMISSION_NAMES[value] || value || '';
+    }
+
+    function remoteFailureMessage(result) {
+      const error = result && result.error;
+      if (typeof error === 'string') return error;
+      if (error && typeof error === 'object') {
+        const code = error.code ? String(error.code) : '';
+        const message = error.message ? String(error.message) : '';
+        if (code && message && message !== code) return code + '：' + message;
+        return message || code || '请求失败';
+      }
+      return '请求失败，请稍后重试';
+    }
+
+    function errorMessageOf(error) {
+      if (error && typeof error.message === 'string') return error.message;
+      if (typeof error === 'string') return error;
+      return '发生未知错误';
+    }
 
     // ---- 费用参考价 ------------------------------------------------------
     // 参考价 = 单价(元/百万 tokens) × 该会话累计 tokens。
@@ -367,6 +430,49 @@ window.__ModuleLoader__.load({
       '.uit-tabtitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.uit-empty{padding:28px 12px;text-align:center;font-size:13px;color:var(--dsw-alias-label-secondary)}',
       '.uit-error{padding:10px;font-size:12px;color:var(--dsw-alias-state-error-primary)}',
+      // 子智能体右键菜单与设置对话框(Portal 到 body,不受侧栏滚动容器裁切)
+      '.uit-ctxoverlay{position:fixed;inset:0;z-index:2147483000}',
+      '.uit-ctxoverlay-modal{display:flex;align-items:center;justify-content:center;box-sizing:border-box;padding:16px;background:rgba(0,0,0,.32)}',
+      '.uit-ctxmenu{position:fixed;z-index:1;box-sizing:border-box;width:220px;max-width:calc(100vw - 16px);padding:6px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:0 10px 28px rgba(0,0,0,.22);font-family:inherit}',
+      '.uit-ctxmenu-title{padding:6px 9px 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;font-weight:600;color:var(--dsw-alias-label-secondary)}',
+      '.uit-ctxmenuitem{display:flex;flex-direction:column;align-items:flex-start;gap:1px;box-sizing:border-box;width:100%;padding:7px 9px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}',
+      '.uit-ctxmenuitem:hover,.uit-ctxmenuitem:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}',
+      '.uit-ctxmenuitem-label{font-size:13px;line-height:18px}',
+      '.uit-ctxmenuitem-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;font-size:11px;line-height:15px;color:var(--dsw-alias-label-secondary)}',
+      '.uit-ctxdialog{display:flex;flex-direction:column;box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-height:min(680px,calc(100vh - 32px));overflow:hidden;border:1px solid var(--dsw-alias-border-l1);border-radius:14px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:0 18px 48px rgba(0,0,0,.3);font-family:inherit}',
+      '.uit-ctxdialog-head{flex:none;display:flex;align-items:flex-start;gap:10px;padding:14px 14px 8px}',
+      '.uit-ctxdialog-heading{flex:1;min-width:0}',
+      '.uit-ctxdialog-title{font-size:15px;line-height:22px;font-weight:600}',
+      '.uit-ctxdialog-subtitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}',
+      '.uit-ctxdialog-close{flex:none;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;box-sizing:border-box;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:18px;line-height:1;cursor:pointer}',
+      '.uit-ctxdialog-close:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+      '.uit-ctxdialog-close:disabled{opacity:.4;cursor:default}',
+      '.uit-ctxdialog-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;overflow:auto;padding:4px 14px 12px}',
+      '.uit-ctxdialog-foot{flex:none;display:flex;justify-content:flex-end;gap:8px;padding:10px 14px 14px;border-top:1px solid var(--dsw-alias-border-l1)}',
+      '.uit-ctxcurrent{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);word-break:break-word}',
+      '.uit-ctxhint{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+      '.uit-ctxsection{display:flex;flex-direction:column;gap:4px;min-width:0}',
+      '.uit-ctxsection-label{padding:2px 2px 0;font-size:11px;line-height:16px;font-weight:600;color:var(--dsw-alias-label-secondary)}',
+      '.uit-ctxgroup{display:flex;flex-direction:column;gap:4px;min-width:0;margin-top:2px}',
+      '.uit-ctxgroup-name{padding:2px 4px;font-size:12px;line-height:17px;font-weight:600;color:var(--dsw-alias-label-secondary)}',
+      '.uit-ctxoption{display:flex;flex-direction:column;align-items:flex-start;gap:2px;box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}',
+      '.uit-ctxoption:hover:not(:disabled),.uit-ctxoption:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}',
+      '.uit-ctxoption-selected{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-2)}',
+      '.uit-ctxoption:disabled{opacity:.55;cursor:default}',
+      '.uit-ctxoption-head{display:flex;align-items:center;gap:6px;width:100%;min-width:0}',
+      '.uit-ctxoption-title{font-size:13px;line-height:19px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.uit-ctxoption-note{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);white-space:normal;word-break:break-word}',
+      '.uit-ctxpill{flex:none;padding:0 6px;border:1px solid var(--dsw-alias-brand-primary);border-radius:999px;font-size:10px;line-height:16px;color:var(--dsw-alias-brand-primary)}',
+      '.uit-ctxerror{box-sizing:border-box;width:100%;padding:9px 10px;border-radius:8px;background:var(--dsw-alias-bg-layer-2);font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary);white-space:pre-wrap;word-break:break-word}',
+      '.uit-ctxloading{padding:18px 4px;font-size:12px;color:var(--dsw-alias-label-secondary);text-align:center}',
+      '.uit-ctxrisk{box-sizing:border-box;padding:10px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);font-size:12px;line-height:19px;white-space:pre-wrap}',
+      '.uit-ctxcheck{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);cursor:pointer}',
+      '.uit-ctxcheck input{flex:none;margin:3px 0 0;accent-color:var(--dsw-alias-brand-primary)}',
+      '.uit-ctxprimary,.uit-ctxsecondary{flex:none;padding:5px 12px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12.5px;line-height:18px;cursor:pointer}',
+      '.uit-ctxprimary{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}',
+      '.uit-ctxprimary:hover:not(:disabled),.uit-ctxsecondary:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+      '.uit-ctxprimary:hover:not(:disabled){color:var(--dsw-alias-brand-primary)}',
+      '.uit-ctxprimary:disabled,.uit-ctxsecondary:disabled{opacity:.45;cursor:default}',
     ].join('\n');
 
     function AgentTreeTab(props) {
@@ -377,6 +483,10 @@ window.__ModuleLoader__.load({
       const openChildAside = props.openChildAside;
       const openDutyFile = props.openDutyFile;
       const refreshCatalog = props.refreshCatalog;
+      const listModels = props.listModels;
+      const selectSubagentModel = props.selectSubagentModel;
+      const listPermissions = props.listPermissions;
+      const setSubagentPermission = props.setSubagentPermission;
 
       useTabInfo();
       const projections = useSessions((state) => state.projectionsBySession);
@@ -395,10 +505,31 @@ window.__ModuleLoader__.load({
       const [dragSource, setDragSource] = useState(null);
       const [dropHint, setDropHint] = useState(null);
       const [priceInput, setPriceInput] = useState('');
+      const [ctxMenu, setCtxMenu] = useState(null);
+      const [ctxDialog, setCtxDialog] = useState(null);
+      const ctxRequest = useRef(0);
 
       useEffect(() => {
+        // 会话切换时关闭属于旧会话的浮层,并让未完成的响应失效。
+        ctxRequest.current += 1;
+        setCtxMenu(null);
+        setCtxDialog(null);
         if (sessionId) refreshCatalog(sessionId);
       }, [sessionId]);
+
+      // Esc 关闭菜单/对话框;写入进行中时保留浮层,等待请求结束。
+      useEffect(() => {
+        if (!ctxMenu && !ctxDialog) return undefined;
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (ctxDialog) closeContextDialog();
+          else setCtxMenu(null);
+        };
+        document.addEventListener('keydown', onKeyDown, true);
+        return () => document.removeEventListener('keydown', onKeyDown, true);
+      }, [ctxMenu, ctxDialog]);
 
       // 订阅全局偏好(与标签页标题芯片共享,改名即时同步到 chip)
       useEffect(() => {
@@ -821,6 +952,15 @@ window.__ModuleLoader__.load({
               },
               onDrop: (e) => rowDrop(e, target),
               onDragEnd: rowDragEnd,
+              onContextMenu: (e) => {
+                // 行内改名/职责链接编辑保留输入框的原生右键菜单。
+                if (editing || editingDuty) return;
+                e.preventDefault();
+                e.stopPropagation();
+                ctxRequest.current += 1;
+                setCtxDialog(null);
+                setCtxMenu({ entry, x: e.clientX, y: e.clientY });
+              },
               onClick: () => {
                 if (!external && !editing && !editingDuty) openChildAside(entry);
               },
@@ -1080,6 +1220,853 @@ window.__ModuleLoader__.load({
         );
       }
 
+      // ---- 子智能体右键菜单:只调整单个子智能体的模型或权限 ----------------
+      function currentModelOf(entryId) {
+        const loaded = projections[entryId] && projections[entryId].values;
+        const listed = summaries[entryId] && summaries[entryId].projectionValues;
+        const loadedView = loaded && loaded.modelSelection;
+        const listedView = listed && listed.modelSelection;
+        return (
+          (loadedView && (loadedView.next || loadedView.lastUsed)) ||
+          (listedView && (listedView.next || listedView.lastUsed)) ||
+          null
+        );
+      }
+
+      function currentPermissionOf(entryId) {
+        const loaded = projections[entryId] && projections[entryId].values;
+        const listed = summaries[entryId] && summaries[entryId].projectionValues;
+        return (
+          (loaded && loaded.permissions && loaded.permissions.currentValue) ||
+          (listed && listed.permissions && listed.permissions.currentValue) ||
+          ''
+        );
+      }
+
+      function modelSelectionLabel(selection) {
+        if (!selection) return '';
+        const base = [selection.provider, selection.model].filter(Boolean).join(' / ');
+        return base + (selection.reasoningEffort ? ' \u00B7 ' + selection.reasoningEffort : '');
+      }
+
+      function loadContextCatalog(kind, entry, token) {
+        let pending;
+        try {
+          if (kind === 'model') {
+            if (typeof listModels !== 'function') throw new Error('当前 DSH 没有提供模型目录接口');
+            pending = listModels();
+          } else {
+            if (typeof listPermissions !== 'function') throw new Error('当前 DSH 没有提供权限目录接口');
+            pending = listPermissions();
+          }
+        } catch (error) {
+          if (ctxRequest.current === token) {
+            setCtxDialog((d) =>
+              d && d.entry.id === entry.id
+                ? Object.assign({}, d, { loading: false, error: errorMessageOf(error) })
+                : d,
+            );
+          }
+          return;
+        }
+        Promise.resolve(pending)
+          .then((result) => {
+            if (ctxRequest.current !== token) return;
+            if (!result || result.ok !== true) throw new Error(remoteFailureMessage(result));
+            if (!result.value) {
+              throw new Error(kind === 'model' ? '没有读取到模型目录' : '没有读取到权限目录');
+            }
+            setCtxDialog((d) => {
+              if (!d || d.entry.id !== entry.id || d.kind !== kind) return d;
+              return Object.assign({}, d, { loading: false, error: '', catalog: result.value });
+            });
+          })
+          .catch((error) => {
+            if (ctxRequest.current !== token) return;
+            setCtxDialog((d) =>
+              d && d.entry.id === entry.id && d.kind === kind
+                ? Object.assign({}, d, { loading: false, error: errorMessageOf(error) })
+                : d,
+            );
+          });
+      }
+
+      function openContextDialog(entry, kind) {
+        const token = ++ctxRequest.current;
+        setCtxMenu(null);
+        setCtxDialog({
+          entry,
+          kind,
+          catalog: null,
+          loading: true,
+          error: '',
+          busy: false,
+          stage: 'catalog',
+          route: null,
+          effort: '',
+          pendingPreset: null,
+          acknowledged: false,
+        });
+        loadContextCatalog(kind, entry, token);
+      }
+
+      function retryContextDialog() {
+        if (!ctxDialog || ctxDialog.busy) return;
+        const token = ++ctxRequest.current;
+        const entry = ctxDialog.entry;
+        const kind = ctxDialog.kind;
+        setCtxDialog(
+          Object.assign({}, ctxDialog, {
+            catalog: null,
+            loading: true,
+            error: '',
+            stage: 'catalog',
+            route: null,
+            pendingPreset: null,
+            acknowledged: false,
+          }),
+        );
+        loadContextCatalog(kind, entry, token);
+      }
+
+      function closeContextDialog() {
+        // 模型选择/权限写入进行中时不关闭,避免用户误以为操作已被取消。
+        if (ctxDialog && ctxDialog.busy) return;
+        ctxRequest.current += 1;
+        setCtxDialog(null);
+      }
+
+      function applySubagentModel(provider, model, effort) {
+        if (!ctxDialog || ctxDialog.busy) return;
+        if (typeof selectSubagentModel !== 'function') {
+          setCtxDialog((d) =>
+            d ? Object.assign({}, d, { error: '当前 DSH 没有提供子智能体模型选择接口' }) : d,
+          );
+          return;
+        }
+        const entry = ctxDialog.entry;
+        const token = ctxRequest.current;
+        const request = { childSessionId: entry.id, provider, model };
+        if (effort) request.reasoningEffort = effort;
+        setCtxDialog((d) => (d ? Object.assign({}, d, { busy: true, error: '' }) : d));
+        Promise.resolve()
+          .then(() => selectSubagentModel(request))
+          .then((result) => {
+            if (ctxRequest.current !== token) return;
+            if (!result || result.ok !== true) throw new Error(remoteFailureMessage(result));
+            setCtxDialog(null);
+            setSaveStatus('模型已更新');
+            if (entry.id) refreshCatalog(entry.id);
+          })
+          .catch((error) => {
+            if (ctxRequest.current !== token) return;
+            setCtxDialog((d) =>
+              d ? Object.assign({}, d, { busy: false, error: errorMessageOf(error) }) : d,
+            );
+          });
+      }
+
+      function chooseSubagentModel(group, model) {
+        if (!ctxDialog || ctxDialog.busy) return;
+        const efforts =
+          model.reasoning && Array.isArray(model.reasoning.efforts)
+            ? model.reasoning.efforts
+            : [];
+        if (efforts.length === 0) {
+          applySubagentModel(group.id, model.id, undefined);
+          return;
+        }
+        const current = currentModelOf(ctxDialog.entry.id);
+        let effort = '';
+        if (
+          current &&
+          current.provider === group.id &&
+          current.model === model.id &&
+          efforts.some((item) => item.id === current.reasoningEffort)
+        ) {
+          effort = current.reasoningEffort;
+        }
+        if (!effort) {
+          const defaultEffort = model.reasoning && model.reasoning.defaultEffort;
+          effort = efforts.some((item) => item.id === defaultEffort)
+            ? defaultEffort
+            : efforts[0].id;
+        }
+        setCtxDialog((d) => {
+          if (!d) return d;
+          return Object.assign({}, d, {
+            stage: 'effort',
+            route: {
+              provider: group.id,
+              providerName: group.name || group.id,
+              model: model.id,
+              modelName: model.name || model.id,
+              description: model.description || '',
+              efforts,
+            },
+            effort,
+            error: '',
+            acknowledged: false,
+          });
+        });
+      }
+
+      function applySubagentPermission(preset) {
+        if (!ctxDialog || ctxDialog.busy) return;
+        if (typeof setSubagentPermission !== 'function') {
+          setCtxDialog((d) =>
+            d ? Object.assign({}, d, { error: '当前 DSH 没有提供子智能体权限设置接口' }) : d,
+          );
+          return;
+        }
+        const entry = ctxDialog.entry;
+        const token = ctxRequest.current;
+        const request = { sessionId: entry.id, preset };
+        setCtxDialog((d) => (d ? Object.assign({}, d, { busy: true, error: '' }) : d));
+        Promise.resolve()
+          .then(() => setSubagentPermission(request))
+          .then((result) => {
+            if (ctxRequest.current !== token) return;
+            if (!result || result.ok !== true) throw new Error(remoteFailureMessage(result));
+            setCtxDialog(null);
+            setSaveStatus('权限已更新');
+            if (entry.id) refreshCatalog(entry.id);
+          })
+          .catch((error) => {
+            if (ctxRequest.current !== token) return;
+            setCtxDialog((d) =>
+              d
+                ? Object.assign({}, d, {
+                    busy: false,
+                    error: errorMessageOf(error),
+                    acknowledged: false,
+                  })
+                : d,
+            );
+          });
+      }
+
+      function chooseSubagentPermission(option) {
+        if (!ctxDialog || ctxDialog.busy || !option) return;
+        if (option.value === currentPermissionOf(ctxDialog.entry.id)) {
+          closeContextDialog();
+          return;
+        }
+        if (RISK_PRESETS[option.value]) {
+          setCtxDialog((d) =>
+            d
+              ? Object.assign({}, d, {
+                  stage: 'confirm',
+                  pendingPreset: option.value,
+                  acknowledged: false,
+                  error: '',
+                })
+              : d,
+          );
+          return;
+        }
+        applySubagentPermission(option.value);
+      }
+
+      function backToContextCatalog() {
+        setCtxDialog((d) =>
+          d && !d.busy
+            ? Object.assign({}, d, {
+                stage: 'catalog',
+                route: null,
+                pendingPreset: null,
+                acknowledged: false,
+                error: '',
+              })
+            : d,
+        );
+      }
+
+      function contextMenuPosition(x, y) {
+        const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1024;
+        const viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 768;
+        return {
+          left: Math.max(8, Math.min(x, Math.max(8, viewportWidth - 228))) + 'px',
+          top: Math.max(8, Math.min(y, Math.max(8, viewportHeight - 148))) + 'px',
+        };
+      }
+
+      function renderContextOverlay() {
+        if (ctxDialog) {
+          const entry = ctxDialog.entry;
+          const isModel = ctxDialog.kind === 'model';
+          const confirmRisk =
+            !isModel && ctxDialog.stage === 'confirm'
+              ? RISK_PRESETS[ctxDialog.pendingPreset]
+              : null;
+          const dialogTitle = isModel ? '调整模型' : confirmRisk ? confirmRisk.title : '调整权限';
+          const body = [];
+          const footer = [];
+
+          if (!ctxDialog.catalog) {
+            if (ctxDialog.loading) {
+              body.push(
+                h(
+                  'div',
+                  { key: 'loading', className: 'uit-ctxloading', role: 'status' },
+                  isModel ? '正在读取模型目录\u2026' : '正在读取可用权限\u2026',
+                ),
+              );
+            } else {
+              body.push(
+                h(
+                  'div',
+                  { key: 'load-error', className: 'uit-ctxerror', role: 'alert' },
+                  ctxDialog.error || '读取失败，请重试',
+                ),
+              );
+              footer.push(
+                h(
+                  'button',
+                  {
+                    key: 'retry',
+                    type: 'button',
+                    className: 'uit-ctxsecondary',
+                    onClick: retryContextDialog,
+                  },
+                  '重试',
+                ),
+              );
+            }
+          } else {
+            if (ctxDialog.error) {
+              body.push(
+                h(
+                  'div',
+                  { key: 'action-error', className: 'uit-ctxerror', role: 'alert' },
+                  ctxDialog.error,
+                ),
+              );
+            }
+
+            if (isModel && ctxDialog.stage === 'effort') {
+              const route = ctxDialog.route;
+              const current = currentModelOf(entry.id);
+              body.push(
+                h(
+                  'div',
+                  { key: 'current', className: 'uit-ctxcurrent' },
+                  '当前：' + (current ? modelSelectionLabel(current) : '未记录模型选择'),
+                ),
+              );
+              if (route) {
+                const effortOptions = Array.isArray(route.efforts) ? route.efforts : [];
+                body.push(
+                  h(
+                    'div',
+                    {
+                      key: 'efforts',
+                      className: 'uit-ctxsection',
+                      role: 'radiogroup',
+                      'aria-label': '推理强度',
+                    },
+                    h(
+                      'div',
+                      { key: 'label', className: 'uit-ctxsection-label' },
+                      '选择推理强度',
+                    ),
+                    h(
+                      'div',
+                      { key: 'route', className: 'uit-ctxgroup-name' },
+                      route.providerName + ' / ' + route.modelName,
+                    ),
+                    route.description
+                      ? h(
+                          'div',
+                          { key: 'description', className: 'uit-ctxoption-note' },
+                          route.description,
+                        )
+                      : null,
+                    effortOptions.map((item) => {
+                      const selected = ctxDialog.effort === item.id;
+                      return h(
+                        'button',
+                        {
+                          key: item.id,
+                          type: 'button',
+                          role: 'radio',
+                          'aria-checked': selected,
+                          className:
+                            'uit-ctxoption' + (selected ? ' uit-ctxoption-selected' : ''),
+                          disabled: ctxDialog.busy,
+                          onClick: () =>
+                            setCtxDialog((d) =>
+                              d && !d.busy ? Object.assign({}, d, { effort: item.id }) : d,
+                            ),
+                        },
+                        h(
+                          'span',
+                          { className: 'uit-ctxoption-head' },
+                          h(
+                            'span',
+                            { className: 'uit-ctxoption-title' },
+                            item.name || item.id,
+                          ),
+                          selected ? h('span', { className: 'uit-ctxpill' }, '已选') : null,
+                        ),
+                        item.description
+                          ? h('span', { className: 'uit-ctxoption-note' }, item.description)
+                          : null,
+                      );
+                    }),
+                  ),
+                );
+                footer.push(
+                  h(
+                    'button',
+                    {
+                      key: 'back',
+                      type: 'button',
+                      className: 'uit-ctxsecondary',
+                      disabled: ctxDialog.busy,
+                      onClick: backToContextCatalog,
+                    },
+                    '返回',
+                  ),
+                  h(
+                    'button',
+                    {
+                      key: 'apply',
+                      type: 'button',
+                      className: 'uit-ctxprimary',
+                      disabled: ctxDialog.busy || !ctxDialog.effort,
+                      onClick: () =>
+                        applySubagentModel(route.provider, route.model, ctxDialog.effort),
+                    },
+                    ctxDialog.busy ? '应用中\u2026' : '应用',
+                  ),
+                );
+              } else {
+                body.push(
+                  h(
+                    'div',
+                    { key: 'missing-route', className: 'uit-ctxerror' },
+                    '没有可用的推理强度信息，请返回重试',
+                  ),
+                );
+                footer.push(
+                  h(
+                    'button',
+                    {
+                      key: 'back',
+                      type: 'button',
+                      className: 'uit-ctxsecondary',
+                      onClick: backToContextCatalog,
+                    },
+                    '返回',
+                  ),
+                );
+              }
+            } else if (isModel) {
+              const catalog = ctxDialog.catalog;
+              const current = currentModelOf(entry.id);
+              body.push(
+                h(
+                  'div',
+                  { key: 'current', className: 'uit-ctxcurrent' },
+                  '当前：' + (current ? modelSelectionLabel(current) : '未记录模型选择'),
+                ),
+                h(
+                  'div',
+                  { key: 'hint', className: 'uit-ctxhint' },
+                  '只影响这个子智能体；运行中的任务将在后续回合使用新模型。外部或一次性子智能体可能不支持调整。',
+                ),
+              );
+              const groups = Array.isArray(catalog.groups) ? catalog.groups : [];
+              const groupNodes = [];
+              let modelCount = 0;
+              for (const group of groups) {
+                const models = Array.isArray(group.models) ? group.models : [];
+                if (models.length === 0) continue;
+                modelCount += models.length;
+                groupNodes.push(
+                  h(
+                    'div',
+                    { key: 'group-' + group.id, className: 'uit-ctxgroup' },
+                    h('div', { className: 'uit-ctxgroup-name' }, group.name || group.id),
+                    models.map((model) => {
+                      const selected = !!(
+                        current &&
+                        current.provider === group.id &&
+                        current.model === model.id
+                      );
+                      const efforts =
+                        model.reasoning && Array.isArray(model.reasoning.efforts)
+                          ? model.reasoning.efforts
+                          : [];
+                      const note =
+                        model.description || (efforts.length > 0 ? '可选择推理强度' : '');
+                      const optionChildren = [
+                        h(
+                          'span',
+                          { key: 'head', className: 'uit-ctxoption-head' },
+                          h(
+                            'span',
+                            { key: 'title', className: 'uit-ctxoption-title' },
+                            model.name || model.id,
+                          ),
+                          selected
+                            ? h('span', { key: 'current', className: 'uit-ctxpill' }, '当前')
+                            : null,
+                        ),
+                      ];
+                      if (note) {
+                        optionChildren.push(
+                          h('span', { key: 'note', className: 'uit-ctxoption-note' }, note),
+                        );
+                      }
+                      return h(
+                        'button',
+                        {
+                          key: model.id,
+                          type: 'button',
+                          className:
+                            'uit-ctxoption' + (selected ? ' uit-ctxoption-selected' : ''),
+                          disabled: ctxDialog.busy,
+                          title: model.description || model.name || model.id,
+                          onClick: () => chooseSubagentModel(group, model),
+                        },
+                        optionChildren,
+                      );
+                    }),
+                  ),
+                );
+              }
+              if (modelCount > 0) {
+                body.push(
+                  h(
+                    'div',
+                    { key: 'catalog', className: 'uit-ctxsection' },
+                    h('div', { key: 'label', className: 'uit-ctxsection-label' }, '选择模型'),
+                    groupNodes,
+                  ),
+                );
+                if (Array.isArray(catalog.failures) && catalog.failures.length > 0) {
+                  body.push(
+                    h(
+                      'div',
+                      { key: 'failures', className: 'uit-ctxhint' },
+                      '部分提供商的模型列表暂不可用，可使用其余模型。',
+                    ),
+                  );
+                }
+              } else {
+                body.push(
+                  h('div', { key: 'empty', className: 'uit-empty' }, '当前没有可用的模型'),
+                );
+              }
+            } else {
+              // 权限目录或风险确认
+              const options = Array.isArray(ctxDialog.catalog.options)
+                ? ctxDialog.catalog.options
+                : [];
+              if (ctxDialog.stage === 'confirm') {
+                const pendingPreset = ctxDialog.pendingPreset;
+                const presetOption = options.find((option) => option.value === pendingPreset);
+                if (confirmRisk) {
+                  body.push(
+                    h(
+                      'div',
+                      { key: 'target', className: 'uit-ctxcurrent' },
+                      '目标：' +
+                        displayName(entry) +
+                        ' \u00B7 ' +
+                        (permissionNameOf(presetOption) || currentPermissionName(pendingPreset)),
+                    ),
+                    h(
+                      'div',
+                      { key: 'risk', className: 'uit-ctxrisk' },
+                      confirmRisk.description,
+                    ),
+                    h(
+                      'label',
+                      { key: 'ack', className: 'uit-ctxcheck' },
+                      h('input', {
+                        type: 'checkbox',
+                        checked: ctxDialog.acknowledged,
+                        disabled: ctxDialog.busy,
+                        onChange: (e) =>
+                          setCtxDialog((d) =>
+                            d ? Object.assign({}, d, { acknowledged: e.target.checked }) : d,
+                          ),
+                      }),
+                      h('span', null, confirmRisk.acknowledge),
+                    ),
+                    h(
+                      'div',
+                      { key: 'hint', className: 'uit-ctxhint' },
+                      '确认后仅这个子智能体的权限会改变，你仍可以随时调整为其他模式。',
+                    ),
+                  );
+                  footer.push(
+                    h(
+                      'button',
+                      {
+                        key: 'cancel',
+                        type: 'button',
+                        className: 'uit-ctxsecondary',
+                        disabled: ctxDialog.busy,
+                        onClick: backToContextCatalog,
+                      },
+                      '取消',
+                    ),
+                    h(
+                      'button',
+                      {
+                        key: 'confirm',
+                        type: 'button',
+                        className: 'uit-ctxprimary',
+                        disabled: ctxDialog.busy || !ctxDialog.acknowledged,
+                        onClick: () => applySubagentPermission(pendingPreset),
+                      },
+                      ctxDialog.busy ? '正在应用\u2026' : confirmRisk.enable,
+                    ),
+                  );
+                } else {
+                  body.push(
+                    h(
+                      'div',
+                      { key: 'risk-missing', className: 'uit-ctxerror' },
+                      '这个权限模式需要风险确认，但当前目录已变化，请返回重试',
+                    ),
+                  );
+                  footer.push(
+                    h(
+                      'button',
+                      {
+                        key: 'back',
+                        type: 'button',
+                        className: 'uit-ctxsecondary',
+                        onClick: backToContextCatalog,
+                      },
+                      '返回',
+                    ),
+                  );
+                }
+              } else {
+                const currentValue = currentPermissionOf(entry.id);
+                body.push(
+                  h(
+                    'div',
+                    { key: 'current', className: 'uit-ctxcurrent' },
+                    '当前：' +
+                      (currentPermissionName(currentValue) || '未记录权限模式'),
+                  ),
+                  h(
+                  'div',
+                  { key: 'hint', className: 'uit-ctxhint' },
+                  '只调整这个子智能体的权限；权限只能写入当前仍活动的会话，已关闭的历史会话会被拒绝。',
+                  ),
+                );
+                if (options.length > 0) {
+                  body.push(
+                    h(
+                      'div',
+                      { key: 'permissions', className: 'uit-ctxsection' },
+                      h(
+                        'div',
+                        { key: 'label', className: 'uit-ctxsection-label' },
+                        '选择权限模式',
+                      ),
+                      options.map((option) => {
+                        const selected = option.value === currentValue;
+                        const isAuto = option.value === 'auto';
+                        const description = permissionDescriptionOf(option);
+                        return h(
+                          'button',
+                          {
+                            key: option.value,
+                            type: 'button',
+                            className:
+                              'uit-ctxoption' + (selected ? ' uit-ctxoption-selected' : ''),
+                            disabled: ctxDialog.busy,
+                            title: description || permissionNameOf(option),
+                            onClick: () => chooseSubagentPermission(option),
+                          },
+                          h(
+                            'span',
+                            { className: 'uit-ctxoption-head' },
+                            h(
+                              'span',
+                              { className: 'uit-ctxoption-title' },
+                              permissionNameOf(option),
+                            ),
+                            selected
+                              ? h('span', { className: 'uit-ctxpill' }, '当前')
+                              : null,
+                            isAuto ? h('span', { className: 'uit-ctxpill' }, '实验') : null,
+                          ),
+                          description
+                            ? h('span', { className: 'uit-ctxoption-note' }, description)
+                            : null,
+                        );
+                      }),
+                    ),
+                  );
+                } else {
+                  body.push(
+                    h(
+                      'div',
+                      { key: 'empty', className: 'uit-empty' },
+                      '当前没有可切换的权限模式',
+                    ),
+                  );
+                }
+              }
+            }
+          }
+
+          // 目录页/加载页/错误页的底部关闭或重试入口；应用与确认页有自己的按钮。
+          if (
+            ctxDialog.stage === 'catalog' ||
+            (!ctxDialog.catalog && ctxDialog.loading)
+          ) {
+            if (footer.length === 0 || ctxDialog.catalog) {
+              footer.push(
+                h(
+                  'button',
+                  {
+                    key: 'close',
+                    type: 'button',
+                    className: 'uit-ctxsecondary',
+                    disabled: ctxDialog.busy,
+                    onClick: closeContextDialog,
+                  },
+                  '关闭',
+                ),
+              );
+            }
+          }
+
+          return h(
+            'div',
+            {
+              className: 'uit-ctxoverlay uit-ctxoverlay-modal',
+              onMouseDown: (e) => {
+                if (e.button === 0 && e.target === e.currentTarget) closeContextDialog();
+              },
+              onContextMenu: (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              },
+            },
+            h(
+              'div',
+              {
+                className: 'uit-ctxdialog',
+                role: 'dialog',
+                'aria-modal': 'true',
+                'aria-label': dialogTitle + '：' + displayName(entry),
+                onMouseDown: (e) => e.stopPropagation(),
+                onContextMenu: (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                },
+              },
+              h(
+                'div',
+                { className: 'uit-ctxdialog-head' },
+                h(
+                  'div',
+                  { className: 'uit-ctxdialog-heading' },
+                  h('div', { className: 'uit-ctxdialog-title' }, dialogTitle),
+                  h('div', { className: 'uit-ctxdialog-subtitle' }, displayName(entry)),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'uit-ctxdialog-close',
+                    title: '关闭 (Esc)',
+                    'aria-label': '关闭',
+                    autoFocus: true,
+                    disabled: ctxDialog.busy,
+                    onClick: closeContextDialog,
+                  },
+                  '\u00D7',
+                ),
+              ),
+              h('div', { className: 'uit-ctxdialog-body' }, body),
+              footer.length > 0
+                ? h('div', { className: 'uit-ctxdialog-foot' }, footer)
+                : null,
+            ),
+          );
+        }
+
+        if (!ctxMenu) return null;
+        const menuEntry = entriesById.get(ctxMenu.entry.id) || ctxMenu.entry;
+        const currentModel = currentModelOf(menuEntry.id);
+        const currentPermission = currentPermissionOf(menuEntry.id);
+        return h(
+          'div',
+          {
+            className: 'uit-ctxoverlay',
+            onMouseDown: (e) => {
+              if (e.button === 0 && e.target === e.currentTarget) setCtxMenu(null);
+            },
+            onContextMenu: (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (e.target === e.currentTarget) setCtxMenu(null);
+            },
+          },
+          h(
+            'div',
+            {
+              className: 'uit-ctxmenu',
+              role: 'menu',
+              'aria-label': '子智能体操作',
+              style: contextMenuPosition(ctxMenu.x, ctxMenu.y),
+              onMouseDown: (e) => e.stopPropagation(),
+              onContextMenu: (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              },
+            },
+            h('div', { className: 'uit-ctxmenu-title', title: displayName(menuEntry) }, displayName(menuEntry)),
+            h(
+              'button',
+              {
+                type: 'button',
+                role: 'menuitem',
+                className: 'uit-ctxmenuitem',
+                autoFocus: true,
+                onClick: () => openContextDialog(menuEntry, 'model'),
+              },
+              h('span', { className: 'uit-ctxmenuitem-label' }, '调整模型'),
+              h(
+                'span',
+                { className: 'uit-ctxmenuitem-sub' },
+                currentModel ? modelSelectionLabel(currentModel) : '选择模型',
+              ),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                role: 'menuitem',
+                className: 'uit-ctxmenuitem',
+                onClick: () => openContextDialog(menuEntry, 'permission'),
+              },
+              h('span', { className: 'uit-ctxmenuitem-label' }, '调整权限'),
+              h(
+                'span',
+                { className: 'uit-ctxmenuitem-sub' },
+                currentPermission
+                  ? '当前：' + currentPermissionName(currentPermission)
+                  : '设置权限',
+              ),
+            ),
+          ),
+        );
+      }
+
       const built = buildSections();
 
       let totalYuan = 0;
@@ -1092,6 +2079,8 @@ window.__ModuleLoader__.load({
           hasAnyCost = true;
         }
       }
+
+      const contextOverlay = renderContextOverlay();
 
       return h(
         'div',
@@ -1195,6 +2184,7 @@ window.__ModuleLoader__.load({
                     : renderAgentRow(entriesById.get(section.id), 0, sessionId, null),
                 ),
               ),
+        contextOverlay ? createPortal(contextOverlay, document.body) : null,
       );
     }
 
@@ -1252,7 +2242,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'sessions', 'uiWorkspace'],
+      inject: ['slots', 'sessions', 'uiWorkspace', 'remote'],
       apply(ctx) {
         // 主会话头部栏右侧:主 Agent 费用
         ctx.effect(() => ctx.slots.inject(
@@ -1322,6 +2312,10 @@ window.__ModuleLoader__.load({
                 openDutyFile: (entry, link) => {
                   openDutyLink(scope, props.sessionId, link);
                 },
+                listModels: () => scope.remote.models.catalog(),
+                selectSubagentModel: (request) => scope.remote.subagents.selectModelByUser(request),
+                listPermissions: () => scope.remote.permissionPresets.catalog(),
+                setSubagentPermission: (request) => scope.remote.permissionPresets.set(request),
               })),
             ),
           ), 'ui-tweaks: tab body');
