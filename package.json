@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-panel",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "DeepSeek Harness 子智能体常驻面板:拖拽排序、两级分组、改名、费用参考与子智能体模型/权限调整",
   "license": "MIT",
   "keywords": ["dsh-plugin", "deepseek-harness", "subagent", "panel"],

@@ -12,6 +12,7 @@
  *    - 改名会同步到右侧栏子智能体对话标签页的标题 chip(实时)
  *    - 改名/排序/分组通过 /ui-tweaks 持久化到 storageDomain,重启不丢
  *    - 右键子智能体行:「调整模型」(可选推理强度)、「调整权限」(完全权限与自动审查需勾选风险确认)
+ *    - 面板顶部栏内容超出时可横向滚动:向上滚向左、向下滚向右(触控板横滑同样支持)
  * 2) 费用参考:每行/分组合计/面板合计/主会话顶部栏,单价可自定义(默认 4 元/百万)
  * 3) 文件跳转:右侧栏第 1 个分栏里点击文件,直接在第 2 个分栏打开(最多 2 个分栏)
  * 4) 注入 CSS:加大 header 子智能体下拉树的点击区与字号;修复右侧栏小字与模糊
@@ -381,9 +382,13 @@ window.__ModuleLoader__.load({
 
     const PANEL_CSS = [
       '.uit-tree{display:flex;flex-direction:column;height:100%;box-sizing:border-box;overflow:auto;padding:14px 12px;gap:2px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base)}',
-      '.uit-header{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:0 2px}',
-      '.uit-title{font-size:14px;font-weight:600;line-height:20px}',
-      '.uit-count{font-size:12px;color:var(--dsw-alias-label-secondary)}',
+      '.uit-header{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;margin-bottom:8px;padding:0 2px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l1) transparent}',
+      '.uit-header::-webkit-scrollbar{height:6px}',
+      '.uit-header::-webkit-scrollbar-track{background:transparent}',
+      '.uit-header::-webkit-scrollbar-thumb{background:var(--dsw-alias-border-l1);border-radius:999px}',
+      '.uit-header>*{flex:none}',
+      '.uit-title{font-size:14px;font-weight:600;line-height:20px;white-space:nowrap}',
+      '.uit-count{font-size:12px;color:var(--dsw-alias-label-secondary);white-space:nowrap}',
       '.uit-status{margin-left:auto;font-size:11px;color:var(--dsw-alias-label-secondary);white-space:nowrap}',
       '.uit-addgroup{flex:none;font-size:12px;padding:4px 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:transparent;color:var(--dsw-alias-brand-primary);cursor:pointer}',
       '.uit-addgroup:hover{border-color:var(--dsw-alias-brand-primary)}',
@@ -508,6 +513,7 @@ window.__ModuleLoader__.load({
       const [ctxMenu, setCtxMenu] = useState(null);
       const [ctxDialog, setCtxDialog] = useState(null);
       const ctxRequest = useRef(0);
+      const headerRef = useRef(null);
 
       useEffect(() => {
         // 会话切换时关闭属于旧会话的浮层,并让未完成的响应失效。
@@ -530,6 +536,26 @@ window.__ModuleLoader__.load({
         document.addEventListener('keydown', onKeyDown, true);
         return () => document.removeEventListener('keydown', onKeyDown, true);
       }, [ctxMenu, ctxDialog]);
+
+      // 顶部栏:滚轮向上→左滑,向下→右滑;横滑到尽头也不带动下方列表纵向滚动。
+      useEffect(() => {
+        const header = headerRef.current;
+        if (!header) return undefined;
+        const onHeaderWheel = (event) => {
+          const maxScroll = header.scrollWidth - header.clientWidth;
+          if (maxScroll <= 0) return;
+          const primaryDelta =
+            Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+          if (!primaryDelta) return;
+          let delta = primaryDelta;
+          if (event.deltaMode === 1) delta *= 16;
+          else if (event.deltaMode === 2) delta *= header.clientWidth;
+          event.preventDefault();
+          header.scrollLeft = Math.max(0, Math.min(maxScroll, header.scrollLeft + delta));
+        };
+        header.addEventListener('wheel', onHeaderWheel, { passive: false });
+        return () => header.removeEventListener('wheel', onHeaderWheel);
+      }, []);
 
       // 订阅全局偏好(与标签页标题芯片共享,改名即时同步到 chip)
       useEffect(() => {
@@ -2088,7 +2114,7 @@ window.__ModuleLoader__.load({
         h('style', null, PANEL_CSS),
         h(
           'div',
-          { className: 'uit-header' },
+          { className: 'uit-header', ref: headerRef },
           h('span', { className: 'uit-title' }, '子智能体'),
           h(
             'span',
