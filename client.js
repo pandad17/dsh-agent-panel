@@ -2297,7 +2297,15 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'sessions', 'uiWorkspace', 'remote'],
+      inject: [
+        'slots',
+        'sessions',
+        'uiWorkspace',
+        'remote',
+        'remote:models',
+        'remote:subagents',
+        'remote:permissionPresets',
+      ],
       apply(ctx) {
         // 主会话头部栏右侧:主 Agent 费用
         ctx.effect(() => ctx.slots.inject(
