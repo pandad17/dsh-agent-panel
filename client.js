@@ -12,7 +12,7 @@
  *    - 改名会同步到右侧栏子智能体对话标签页的标题 chip(实时)
  *    - 改名/排序/分组通过 /ui-tweaks 持久化到 storageDomain,重启不丢
  *    - 右键子智能体行:「调整模型」(可选推理强度)、「调整权限」(完全权限与自动审查需勾选风险确认)
- *    - 面板顶部栏内容超出时可横向滚动:向上滚向左、向下滚向右(触控板横滑同样支持)
+ *    - 右侧栏顶部标签栏(智能体/审批助手/需求…)及本面板工具栏可用滚轮横滑:向上向左、向下向右
  * 2) 费用参考:每行/分组合计/面板合计/主会话顶部栏,单价可自定义(默认 4 元/百万)
  * 3) 文件跳转:右侧栏第 1 个分栏里点击文件,直接在第 2 个分栏打开(最多 2 个分栏)
  * 4) 注入 CSS:加大 header 子智能体下拉树的点击区与字号;修复右侧栏小字与模糊
@@ -361,6 +361,35 @@ window.__ModuleLoader__.load({
           svc.openResourceIn = original;
         }
       };
+    }
+
+    // ---- 右侧栏顶部标签栏:把上下滚轮映射为标签栏的左右滚动 ----
+    function installRightbarTabWheelScroll() {
+      const onWheel = (event) => {
+        if (event.ctrlKey) return;
+        const target = event.target;
+        if (!target || typeof target.closest !== 'function') return;
+        const strip = target.closest('[data-dockkit-strip]');
+        if (!strip || !strip.closest('[data-sidebar-right-session]')) return;
+        const tabs = strip.querySelector('[data-dockkit-strip-tabs]');
+        if (!tabs) return;
+        const maxScroll = tabs.scrollWidth - tabs.clientWidth;
+        if (maxScroll <= 0) return;
+        const primaryDelta =
+          Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+        if (!primaryDelta) return;
+        let delta = primaryDelta;
+        if (event.deltaMode === 1) delta *= 16;
+        else if (event.deltaMode === 2) delta *= tabs.clientWidth;
+        event.preventDefault();
+        // DSH 标签栏自带 scroll-behavior:smooth;滚轮需要即时跟手,不能被动画排队。
+        const previousBehavior = tabs.style.scrollBehavior;
+        tabs.style.scrollBehavior = 'auto';
+        tabs.scrollLeft = Math.max(0, Math.min(maxScroll, tabs.scrollLeft + delta));
+        tabs.style.scrollBehavior = previousBehavior;
+      };
+      document.addEventListener('wheel', onWheel, { passive: false, capture: true });
+      return () => document.removeEventListener('wheel', onWheel, { capture: true });
     }
 
     const GLOBAL_CSS = [
@@ -2288,6 +2317,8 @@ window.__ModuleLoader__.load({
             el.remove();
           };
         }, 'ui-tweaks: global css');
+        // 右侧栏顶部标签栏:滚轮上下时左右滑,不依赖 Shift。
+        ctx.effect(() => installRightbarTabWheelScroll(), 'ui-tweaks: rightbar tab wheel scroll');
 
         // 右侧栏「智能体」标签页:类型注册 + 面板主体 + 指南页入口
         ctx.inject(['sidebarRightTabs', 'sidebarRight'], (scope) => {
